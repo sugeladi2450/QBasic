@@ -4,6 +4,7 @@
 #include <QMainWindow>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 #include <stdexcept>
 
 QT_BEGIN_NAMESPACE
@@ -29,10 +30,8 @@ public:
     virtual int eval(EvaluationContext &context) = 0;
     virtual ExpressionType type() = 0;
     virtual QString toString() = 0;
-
     virtual void printTree(QString &html, int level) = 0;
 };
-
 
 class ConstantExp : public Expression {
 public:
@@ -45,7 +44,6 @@ private:
     int value;
 };
 
-
 class IdentifierExp : public Expression {
 public:
     IdentifierExp(QString name);
@@ -57,7 +55,6 @@ private:
     QString name;
 };
 
-
 class CompoundExp : public Expression {
 public:
     CompoundExp(Expression *lhs, QString op, Expression *rhs);
@@ -66,14 +63,56 @@ public:
     ExpressionType type() override;
     QString toString() override;
     void printTree(QString &html, int level) override;
-    QString getOp() { return op; }
-    Expression* getLHS() { return lhs; }
-    Expression* getRHS() { return rhs; }
 private:
     QString op;
     Expression *lhs, *rhs;
 };
 
+
+class Statement {
+public:
+    virtual ~Statement() {}
+  
+    virtual void execute(EvaluationContext &context, QString &outputBuffer) = 0;
+    virtual void printTree(QString &html) = 0;
+};
+
+class RemStmt : public Statement {
+public:
+    RemStmt(QString comment);
+    void execute(EvaluationContext &context, QString &outputBuffer) override;
+    void printTree(QString &html) override;
+private:
+    QString comment;
+};
+
+class LetStmt : public Statement {
+public:
+    LetStmt(QString var, Expression *exp);
+    ~LetStmt();
+    void execute(EvaluationContext &context, QString &outputBuffer) override;
+    void printTree(QString &html) override;
+private:
+    QString var;
+    Expression *exp;
+};
+
+class PrintStmt : public Statement {
+public:
+    PrintStmt(Expression *exp);
+    ~PrintStmt();
+    void execute(EvaluationContext &context, QString &outputBuffer) override;
+    void printTree(QString &html) override;
+private:
+    Expression *exp;
+};
+
+class EndStmt : public Statement {
+public:
+    EndStmt();
+    void execute(EvaluationContext &context, QString &outputBuffer) override;
+    void printTree(QString &html) override;
+};
 
 class MainWindow : public QMainWindow
 {
@@ -91,14 +130,18 @@ private slots:
 
 private:
     Ui::MainWindow *ui;
-
-
     EvaluationContext context;
 
     void clearProgram();
     void runProgram();
     void updateCodeDisplay();
     void updateTreeDisplay();
+
+   
+    Statement* parseStatement(QString line);
+    Expression* parseExpression(QStringList &tokens);
+    Expression* parseTerm(QStringList &tokens);
+    Expression* parseFactor(QStringList &tokens);
 };
 
 #endif // MAINWINDOW_H
