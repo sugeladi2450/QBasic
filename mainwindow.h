@@ -72,7 +72,6 @@ private:
 class Statement {
 public:
     virtual ~Statement() {}
-  
     virtual void execute(EvaluationContext &context, QString &outputBuffer) = 0;
     virtual void printTree(QString &html) = 0;
 };
@@ -114,6 +113,8 @@ public:
     void printTree(QString &html) override;
 };
 
+
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -132,12 +133,16 @@ private:
     Ui::MainWindow *ui;
     EvaluationContext context;
 
+    QMap<int, QString> programCode;     
+    QMap<int, Statement*> programStmts;  
+
     void clearProgram();
     void runProgram();
     void updateCodeDisplay();
     void updateTreeDisplay();
+    void parseAndStoreLine(int lineNum, QString codeBody); 
 
-   
+
     Statement* parseStatement(QString line);
     Expression* parseExpression(QStringList &tokens);
     Expression* parseTerm(QStringList &tokens);
