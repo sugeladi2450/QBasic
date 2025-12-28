@@ -3,8 +3,6 @@
 #include <QMessageBox>
 #include <QDebug>
 
-
-
 void EvaluationContext::setValue(QString var, int value) { vars[var] = value; }
 int EvaluationContext::getValue(QString var) { return vars.value(var, 0); }
 bool EvaluationContext::isDefined(QString var) { return vars.contains(var); }
@@ -41,6 +39,9 @@ int CompoundExp::eval(EvaluationContext &ctx) {
         if (r == 0) throw std::runtime_error("Division by zero");
         return l / r;
     }
+    if (op == ">") return l > r;
+    if (op == "<") return l < r;
+    if (op == "=") return l == r;
     return 0;
 }
 ExpressionType CompoundExp::type() { return COMPOUND; }
@@ -52,16 +53,15 @@ void CompoundExp::printTree(QString &html, int level) {
     if (rhs) rhs->printTree(html, level + 1);
 }
 
-
 RemStmt::RemStmt(QString c) : comment(c) {}
-void RemStmt::execute(EvaluationContext &, QString &) { }
+void RemStmt::execute(EvaluationContext &, int &, QString &) {}
 void RemStmt::printTree(QString &html) {
     html += "&nbsp;&nbsp;&nbsp;&nbsp;REM<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + comment + "<br>";
 }
 
 LetStmt::LetStmt(QString v, Expression *e) : var(v), exp(e) {}
 LetStmt::~LetStmt() { delete exp; }
-void LetStmt::execute(EvaluationContext &ctx, QString &) {
+void LetStmt::execute(EvaluationContext &ctx, int &, QString &) {
     ctx.setValue(var, exp->eval(ctx));
 }
 void LetStmt::printTree(QString &html) {
@@ -71,7 +71,7 @@ void LetStmt::printTree(QString &html) {
 
 PrintStmt::PrintStmt(Expression *e) : exp(e) {}
 PrintStmt::~PrintStmt() { delete exp; }
-void PrintStmt::execute(EvaluationContext &ctx, QString &output) {
+void PrintStmt::execute(EvaluationContext &ctx, int &, QString &output) {
     output = QString::number(exp->eval(ctx));
 }
 void PrintStmt::printTree(QString &html) {
@@ -80,9 +80,41 @@ void PrintStmt::printTree(QString &html) {
 }
 
 EndStmt::EndStmt() {}
-void EndStmt::execute(EvaluationContext &, QString &) { }
+void EndStmt::execute(EvaluationContext &, int &nextLine, QString &) {
+    nextLine = -1;
+}
 void EndStmt::printTree(QString &html) {
     html += "&nbsp;&nbsp;&nbsp;&nbsp;END<br>";
+}
+
+GotoStmt::GotoStmt(int target) : targetLine(target) {}
+void GotoStmt::execute(EvaluationContext &, int &nextLine, QString &) {
+    nextLine = targetLine;
+}
+void GotoStmt::printTree(QString &html) {
+    html += "&nbsp;&nbsp;&nbsp;&nbsp;GOTO<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + QString::number(targetLine) + "<br>";
+}
+
+IfStmt::IfStmt(Expression *l, QString o, Expression *r, int t) 
+    : lhs(l), rhs(r), op(o), targetLine(t) {}
+IfStmt::~IfStmt() { delete lhs; delete rhs; }
+void IfStmt::execute(EvaluationContext &ctx, int &nextLine, QString &) {
+    int l = lhs->eval(ctx);
+    int r = rhs->eval(ctx);
+    bool result = false;
+    if (op == "=") result = (l == r);
+    else if (op == ">") result = (l > r);
+    else if (op == "<") result = (l < r);
+    
+    if (result) {
+        nextLine = targetLine;
+    }
+}
+void IfStmt::printTree(QString &html) {
+    html += "&nbsp;&nbsp;&nbsp;&nbsp;IF THEN " + QString::number(targetLine) + "<br>";
+    lhs->printTree(html, 2);
+    html += "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + op + "<br>";
+    rhs->printTree(html, 2);
 }
 
 QStringList tokenize(QString line) {
@@ -92,7 +124,7 @@ QStringList tokenize(QString line) {
         QChar c = line[i];
         if (c.isSpace()) {
             if (!current.isEmpty()) { tokens.append(current); current.clear(); }
-        } else if (QString("+-*/()=").contains(c)) {
+        } else if (QString("+-*/()=<>&").contains(c)) {
             if (!current.isEmpty()) { tokens.append(current); current.clear(); }
             tokens.append(QString(c));
         } else {
@@ -124,7 +156,7 @@ Expression* MainWindow::parseTerm(QStringList &tokens) {
 }
 
 Expression* MainWindow::parseFactor(QStringList &tokens) {
-    if (tokens.isEmpty()) throw std::runtime_error("Unexpected end of expression");
+    if (tokens.isEmpty()) throw std::runtime_error("Unexpected end");
     QString token = tokens.takeFirst();
     bool isNum;
     int val = token.toInt(&isNum);
@@ -142,19 +174,45 @@ Statement* MainWindow::parseStatement(QString line) {
     if (tokens.isEmpty()) return nullptr;
     QString cmd = tokens.takeFirst().toUpper();
 
-    if (cmd == "REM") return new RemStmt(line.mid(line.indexOf("REM") + 3).trimmed());
-    else if (cmd == "LET") {
+    if (cmd == "REM") {
+        return new RemStmt(line.mid(line.indexOf("REM") + 3).trimmed());
+    } else if (cmd == "LET") {
         if (tokens.size() < 2 || tokens[1] != "=") throw std::runtime_error("Invalid LET syntax");
         QString var = tokens[0];
         tokens.takeFirst(); tokens.takeFirst();
         return new LetStmt(var, parseExpression(tokens));
-    } else if (cmd == "PRINT") return new PrintStmt(parseExpression(tokens));
-    else if (cmd == "END") return new EndStmt();
-    
+    } else if (cmd == "PRINT") {
+        return new PrintStmt(parseExpression(tokens));
+    } else if (cmd == "END") {
+        return new EndStmt();
+    } else if (cmd == "GOTO") {
+        if (tokens.isEmpty()) throw std::runtime_error("GOTO missing target");
+        return new GotoStmt(tokens[0].toInt());
+    } else if (cmd == "IF") {
+        int thenIndex = -1;
+        for(int i=0; i<tokens.size(); ++i) {
+            if(tokens[i].toUpper() == "THEN") { thenIndex = i; break; }
+        }
+        if (thenIndex == -1) throw std::runtime_error("IF missing THEN");
+        
+        int opIndex = -1;
+        QString op;
+        for(int i=0; i<thenIndex; ++i) {
+            if (QString("=><").contains(tokens[i])) { opIndex = i; op = tokens[i]; break; }
+        }
+        if (opIndex == -1) throw std::runtime_error("IF missing operator");
+        
+        QStringList lhsTokens = tokens.mid(0, opIndex);
+        QStringList rhsTokens = tokens.mid(opIndex + 1, thenIndex - opIndex - 1);
+        
+        Expression *lhs = parseExpression(lhsTokens);
+        Expression *rhs = parseExpression(rhsTokens);
+        int target = tokens[thenIndex+1].toInt();
+        
+        return new IfStmt(lhs, op, rhs, target);
+    }
     return nullptr;
 }
-
-
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWindow) {
     ui->setupUi(this);
@@ -165,31 +223,21 @@ MainWindow::~MainWindow() {
     delete ui; 
 }
 
-
 void MainWindow::clearProgram() {
     programCode.clear();
-    // 需要释放内存
-    for(auto stmt : programStmts) {
-        delete stmt;
-    }
+    for(auto stmt : programStmts) delete stmt;
     programStmts.clear();
     context.clear();
-    
     updateCodeDisplay();
     updateTreeDisplay();
     ui->textBrowser->clear();
 }
 
-
 void MainWindow::parseAndStoreLine(int lineNum, QString codeBody) {
     try {
         Statement* stmt = parseStatement(codeBody);
         if (stmt) {
-         
-            if (programStmts.contains(lineNum)) {
-                delete programStmts[lineNum];
-            }
-            // 存入新对象和源码
+            if (programStmts.contains(lineNum)) delete programStmts[lineNum];
             programStmts[lineNum] = stmt;
             programCode[lineNum] = codeBody;
         }
@@ -203,87 +251,87 @@ void MainWindow::on_cmdLineEdit_editingFinished() {
     if (cmd.isEmpty()) return;
     ui->cmdLineEdit->clear();
 
-    // 判断是否以数字开头
     bool isNum;
     int lineNum = cmd.split(" ")[0].toInt(&isNum);
 
     if (isNum) {
-  
         if (cmd.split(" ").size() == 1) {
-       
             if (programStmts.contains(lineNum)) {
                 delete programStmts[lineNum];
                 programStmts.remove(lineNum);
                 programCode.remove(lineNum);
             }
         } else {
-       
-            QString codeBody = cmd.mid(cmd.indexOf(" ") + 1);
-            parseAndStoreLine(lineNum, codeBody);
+            parseAndStoreLine(lineNum, cmd.mid(cmd.indexOf(" ") + 1));
         }
         updateCodeDisplay();
         updateTreeDisplay();
     } else {
-        // --- 命令模式 ---
-        if (cmd.toUpper() == "RUN") {
-            runProgram();
-        } else if (cmd.toUpper() == "CLEAR") {
-            clearProgram();
-        } else if (cmd.toUpper() == "HELP") {
-            ui->textBrowser->append("Commands: RUN, CLEAR, or [LineNum] [Code]");
-        } else {
-            QMessageBox::information(this, "Info", "Please enter a line number to store code.");
-        }
+        if (cmd.toUpper() == "RUN") runProgram();
+        else if (cmd.toUpper() == "CLEAR") clearProgram();
+        else if (cmd.toUpper() == "HELP") ui->textBrowser->append("Commands: RUN, CLEAR, or [LineNum] [Code]");
     }
 }
 
-// 刷新显示 
 void MainWindow::updateCodeDisplay() {
     ui->CodeDisplay->clear();
-    // QMap 自动按Key排序
     QMapIterator<int, QString> i(programCode);
-    while (i.hasNext()) {
-        i.next();
-        ui->CodeDisplay->append(QString::number(i.key()) + " " + i.value());
-    }
+    while (i.hasNext()) { i.next(); ui->CodeDisplay->append(QString::number(i.key()) + " " + i.value()); }
 }
 
 void MainWindow::updateTreeDisplay() {
     ui->treeDisplay->clear();
     QString html = "";
-    
     QMapIterator<int, Statement*> i(programStmts);
     while (i.hasNext()) {
         i.next();
-        int lineNum = i.key();
-        
-       
-        html += "<b>" + QString::number(lineNum) + " " + programCode[lineNum] + "</b><br>";
+        html += "<b>" + QString::number(i.key()) + " " + programCode[i.key()] + "</b><br>";
         i.value()->printTree(html);
     }
     ui->treeDisplay->setHtml(html);
 }
 
-
 void MainWindow::runProgram() {
     ui->textBrowser->clear();
-    context.clear(); 
+    context.clear();
     
-
-    for (auto stmt : programStmts) {
-        QString output = "";
-        try {
-            stmt->execute(context, output);
+    if (programCode.isEmpty()) return;
+    
+    int pc = programCode.firstKey();
+    int steps = 0;
+    const int MAX_STEPS = 1000000;
+    
+    try {
+        while (programStmts.contains(pc)) {
+            if (steps++ > MAX_STEPS) throw std::runtime_error("Program terminated: Infinite loop?");
+            
+            Statement* stmt = programStmts[pc];
+            int nextLine = 0;
+            QString output;
+            
+            stmt->execute(context, nextLine, output);
+            
             if (!output.isEmpty()) {
                 ui->textBrowser->append(output);
             }
-        } catch (std::exception &e) {
-            ui->textBrowser->append("Runtime Error: " + QString(e.what()));
-            break;
+            
+            if (nextLine == -1) {
+                break;
+            } else if (nextLine > 0) {
+                if (!programStmts.contains(nextLine)) throw std::runtime_error("GOTO target not found: " + std::to_string(nextLine));
+                pc = nextLine;
+            } else {
+                QMap<int, Statement*>::iterator it = programStmts.find(pc);
+                it++;
+                if (it == programStmts.end()) break;
+                pc = it.key();
+            }
         }
+    } catch (std::exception &e) {
+        ui->textBrowser->append("Runtime Error: " + QString(e.what()));
     }
 }
 
-void MainWindow::on_btnLoadCode_clicked() { QMessageBox::information(this, "Step 4", "Load (File I/O) is next."); }
+void MainWindow::on_btnLoadCode_clicked() { QMessageBox::information(this, "Step 5", "Wait for Step 6"); }
 void MainWindow::on_btnRunCode_clicked() { runProgram(); }
 void MainWindow::on_btnClearCode_clicked() { clearProgram(); }
