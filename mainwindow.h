@@ -69,9 +69,16 @@ private:
 
 class Statement {
 public:
+    Statement() : executionCount(0) {}
     virtual ~Statement() {}
+
+    void resetCount() { executionCount = 0; }
+
     virtual void execute(EvaluationContext &context, int &nextLine, QString &outputBuffer) = 0;
     virtual void printTree(QString &html) = 0;
+
+protected:
+    int executionCount;
 };
 
 class RemStmt : public Statement {
@@ -167,6 +174,8 @@ private:
     void updateCodeDisplay();
     void updateTreeDisplay();
     void parseAndStoreLine(int lineNum, QString codeBody);
+
+    bool isValidIdentifier(QString name);
 
     Statement* parseStatement(QString line);
     Expression* parseExpression(QStringList &tokens);
