@@ -133,6 +133,15 @@ private:
     int targetLine;
 };
 
+class InputStmt : public Statement {
+public:
+    InputStmt(QString var);
+    void execute(EvaluationContext &context, int &nextLine, QString &outputBuffer) override;
+    void printTree(QString &html) override;
+private:
+    QString var;
+};
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT

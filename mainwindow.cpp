@@ -2,6 +2,10 @@
 #include "ui_mainwindow.h"
 #include <QMessageBox>
 #include <QDebug>
+#include <QInputDialog>
+#include <QFileDialog>
+#include <QFile>
+#include <QTextStream>
 
 void EvaluationContext::setValue(QString var, int value) { vars[var] = value; }
 int EvaluationContext::getValue(QString var) { return vars.value(var, 0); }
@@ -54,7 +58,7 @@ void CompoundExp::printTree(QString &html, int level) {
 }
 
 RemStmt::RemStmt(QString c) : comment(c) {}
-void RemStmt::execute(EvaluationContext &, int &, QString &) {}
+void RemStmt::execute(EvaluationContext &, int &, QString &) { }
 void RemStmt::printTree(QString &html) {
     html += "&nbsp;&nbsp;&nbsp;&nbsp;REM<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + comment + "<br>";
 }
@@ -105,16 +109,29 @@ void IfStmt::execute(EvaluationContext &ctx, int &nextLine, QString &) {
     if (op == "=") result = (l == r);
     else if (op == ">") result = (l > r);
     else if (op == "<") result = (l < r);
-    
-    if (result) {
-        nextLine = targetLine;
-    }
+    if (result) nextLine = targetLine;
 }
 void IfStmt::printTree(QString &html) {
     html += "&nbsp;&nbsp;&nbsp;&nbsp;IF THEN " + QString::number(targetLine) + "<br>";
     lhs->printTree(html, 2);
     html += "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + op + "<br>";
     rhs->printTree(html, 2);
+}
+
+InputStmt::InputStmt(QString v) : var(v) {}
+void InputStmt::execute(EvaluationContext &ctx, int &, QString &) {
+    bool ok;
+    int val = QInputDialog::getInt(nullptr, "Input Required", 
+                                   "Please enter a value for " + var + ":", 
+                                   0, -2147483647, 2147483647, 1, &ok);
+    if (ok) {
+        ctx.setValue(var, val);
+    } else {
+        ctx.setValue(var, 0);
+    }
+}
+void InputStmt::printTree(QString &html) {
+    html += "&nbsp;&nbsp;&nbsp;&nbsp;INPUT<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + var + "<br>";
 }
 
 QStringList tokenize(QString line) {
@@ -174,43 +191,36 @@ Statement* MainWindow::parseStatement(QString line) {
     if (tokens.isEmpty()) return nullptr;
     QString cmd = tokens.takeFirst().toUpper();
 
-    if (cmd == "REM") {
-        return new RemStmt(line.mid(line.indexOf("REM") + 3).trimmed());
-    } else if (cmd == "LET") {
+    if (cmd == "REM") return new RemStmt(line.mid(line.indexOf("REM") + 3).trimmed());
+    else if (cmd == "LET") {
         if (tokens.size() < 2 || tokens[1] != "=") throw std::runtime_error("Invalid LET syntax");
         QString var = tokens[0];
         tokens.takeFirst(); tokens.takeFirst();
         return new LetStmt(var, parseExpression(tokens));
-    } else if (cmd == "PRINT") {
-        return new PrintStmt(parseExpression(tokens));
-    } else if (cmd == "END") {
-        return new EndStmt();
-    } else if (cmd == "GOTO") {
+    } else if (cmd == "PRINT") return new PrintStmt(parseExpression(tokens));
+    else if (cmd == "END") return new EndStmt();
+    else if (cmd == "GOTO") {
         if (tokens.isEmpty()) throw std::runtime_error("GOTO missing target");
         return new GotoStmt(tokens[0].toInt());
     } else if (cmd == "IF") {
         int thenIndex = -1;
-        for(int i=0; i<tokens.size(); ++i) {
-            if(tokens[i].toUpper() == "THEN") { thenIndex = i; break; }
-        }
+        for(int i=0; i<tokens.size(); ++i) if(tokens[i].toUpper() == "THEN") { thenIndex = i; break; }
         if (thenIndex == -1) throw std::runtime_error("IF missing THEN");
-        
         int opIndex = -1;
         QString op;
-        for(int i=0; i<thenIndex; ++i) {
-            if (QString("=><").contains(tokens[i])) { opIndex = i; op = tokens[i]; break; }
-        }
+        for(int i=0; i<thenIndex; ++i) if (QString("=><").contains(tokens[i])) { opIndex = i; op = tokens[i]; break; }
         if (opIndex == -1) throw std::runtime_error("IF missing operator");
         
         QStringList lhsTokens = tokens.mid(0, opIndex);
         QStringList rhsTokens = tokens.mid(opIndex + 1, thenIndex - opIndex - 1);
-        
-        Expression *lhs = parseExpression(lhsTokens);
-        Expression *rhs = parseExpression(rhsTokens);
         int target = tokens[thenIndex+1].toInt();
-        
-        return new IfStmt(lhs, op, rhs, target);
+        return new IfStmt(parseExpression(lhsTokens), op, parseExpression(rhsTokens), target);
+    } 
+    else if (cmd == "INPUT") {
+        if (tokens.isEmpty()) throw std::runtime_error("INPUT missing variable");
+        return new InputStmt(tokens[0]);
     }
+    
     return nullptr;
 }
 
@@ -269,7 +279,8 @@ void MainWindow::on_cmdLineEdit_editingFinished() {
     } else {
         if (cmd.toUpper() == "RUN") runProgram();
         else if (cmd.toUpper() == "CLEAR") clearProgram();
-        else if (cmd.toUpper() == "HELP") ui->textBrowser->append("Commands: RUN, CLEAR, or [LineNum] [Code]");
+        else if (cmd.toUpper() == "HELP") ui->textBrowser->append("Commands: RUN, CLEAR, LOAD, or [LineNum] [Code]");
+        else if (cmd.toUpper() == "LOAD") on_btnLoadCode_clicked();
     }
 }
 
@@ -311,13 +322,10 @@ void MainWindow::runProgram() {
             
             stmt->execute(context, nextLine, output);
             
-            if (!output.isEmpty()) {
-                ui->textBrowser->append(output);
-            }
+            if (!output.isEmpty()) ui->textBrowser->append(output);
             
-            if (nextLine == -1) {
-                break;
-            } else if (nextLine > 0) {
+            if (nextLine == -1) break; 
+            else if (nextLine > 0) {
                 if (!programStmts.contains(nextLine)) throw std::runtime_error("GOTO target not found: " + std::to_string(nextLine));
                 pc = nextLine;
             } else {
@@ -332,6 +340,35 @@ void MainWindow::runProgram() {
     }
 }
 
-void MainWindow::on_btnLoadCode_clicked() { QMessageBox::information(this, "Step 5", "Wait for Step 6"); }
+void MainWindow::on_btnLoadCode_clicked() {
+    QString fileName = QFileDialog::getOpenFileName(this, "Load Basic File", "", "Text Files (*.txt);;All Files (*)");
+    if (fileName.isEmpty()) return;
+    
+    QFile file(fileName);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QMessageBox::critical(this, "Error", "Cannot open file.");
+        return;
+    }
+    
+    clearProgram();
+    
+    QTextStream in(&file);
+    while (!in.atEnd()) {
+        QString line = in.readLine().trimmed();
+        if (line.isEmpty()) continue;
+        
+        bool isNum;
+        int lineNum = line.split(" ")[0].toInt(&isNum);
+        if (isNum) {
+             QString codeBody = line.mid(line.indexOf(" ") + 1);
+             parseAndStoreLine(lineNum, codeBody);
+        }
+    }
+    file.close();
+    updateCodeDisplay();
+    updateTreeDisplay();
+    ui->textBrowser->append("Loaded: " + fileName);
+}
+
 void MainWindow::on_btnRunCode_clicked() { runProgram(); }
 void MainWindow::on_btnClearCode_clicked() { clearProgram(); }
