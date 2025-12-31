@@ -16,9 +16,15 @@ public:
     void setValue(QString var, int value);
     int getValue(QString var);
     bool isDefined(QString var);
+
+    void incrementUsage(QString var);
+    int getUsage(QString var);
+
     void clear();
+
 private:
     QMap<QString, int> vars;
+    QMap<QString, int> varUsageCounts;
 };
 
 enum ExpressionType { CONSTANT, IDENTIFIER, COMPOUND };
@@ -72,10 +78,11 @@ public:
     Statement() : executionCount(0) {}
     virtual ~Statement() {}
 
-    void resetCount() { executionCount = 0; }
+    virtual void resetCount() { executionCount = 0; }
 
     virtual void execute(EvaluationContext &context, int &nextLine, QString &outputBuffer) = 0;
-    virtual void printTree(QString &html) = 0;
+
+    virtual void printTree(QString &html, QString prefix, EvaluationContext &context) = 0;
 
 protected:
     int executionCount;
@@ -85,7 +92,7 @@ class RemStmt : public Statement {
 public:
     RemStmt(QString comment);
     void execute(EvaluationContext &context, int &nextLine, QString &outputBuffer) override;
-    void printTree(QString &html) override;
+    void printTree(QString &html, QString prefix, EvaluationContext &context) override;
 private:
     QString comment;
 };
@@ -95,7 +102,7 @@ public:
     LetStmt(QString var, Expression *exp);
     ~LetStmt();
     void execute(EvaluationContext &context, int &nextLine, QString &outputBuffer) override;
-    void printTree(QString &html) override;
+    void printTree(QString &html, QString prefix, EvaluationContext &context) override;
 private:
     QString var;
     Expression *exp;
@@ -106,7 +113,7 @@ public:
     PrintStmt(Expression *exp);
     ~PrintStmt();
     void execute(EvaluationContext &context, int &nextLine, QString &outputBuffer) override;
-    void printTree(QString &html) override;
+    void printTree(QString &html, QString prefix, EvaluationContext &context) override;
 private:
     Expression *exp;
 };
@@ -115,14 +122,14 @@ class EndStmt : public Statement {
 public:
     EndStmt();
     void execute(EvaluationContext &context, int &nextLine, QString &outputBuffer) override;
-    void printTree(QString &html) override;
+    void printTree(QString &html, QString prefix, EvaluationContext &context) override;
 };
 
 class GotoStmt : public Statement {
 public:
     GotoStmt(int target);
     void execute(EvaluationContext &context, int &nextLine, QString &outputBuffer) override;
-    void printTree(QString &html) override;
+    void printTree(QString &html, QString prefix, EvaluationContext &context) override;
 private:
     int targetLine;
 };
@@ -131,20 +138,26 @@ class IfStmt : public Statement {
 public:
     IfStmt(Expression *lhs, QString op, Expression *rhs, int target);
     ~IfStmt();
+
+    void resetCount() override;
+
     void execute(EvaluationContext &context, int &nextLine, QString &outputBuffer) override;
-    void printTree(QString &html) override;
+    void printTree(QString &html, QString prefix, EvaluationContext &context) override;
 private:
     Expression *lhs;
     Expression *rhs;
     QString op;
     int targetLine;
+
+    int trueCount;
+    int falseCount;
 };
 
 class InputStmt : public Statement {
 public:
     InputStmt(QString var);
     void execute(EvaluationContext &context, int &nextLine, QString &outputBuffer) override;
-    void printTree(QString &html) override;
+    void printTree(QString &html, QString prefix, EvaluationContext &context) override;
 private:
     QString var;
 };
