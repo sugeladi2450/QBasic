@@ -8,28 +8,53 @@
 #include <QTextStream>
 #include <QRegularExpression>
 
-void EvaluationContext::setValue(QString var, int value) { vars[var] = value; }
-int EvaluationContext::getValue(QString var) { return vars.value(var, 0); }
-bool EvaluationContext::isDefined(QString var) { return vars.contains(var); }
-void EvaluationContext::clear() { vars.clear(); }
+const QString INDENT = "&nbsp;&nbsp;&nbsp;&nbsp;";
+
+void EvaluationContext::setValue(QString var, int value) {
+    vars[var] = value;
+}
+
+int EvaluationContext::getValue(QString var) {
+    return vars.value(var, 0);
+}
+
+bool EvaluationContext::isDefined(QString var) {
+    return vars.contains(var);
+}
+
+void EvaluationContext::incrementUsage(QString var) {
+    varUsageCounts[var]++;
+}
+
+int EvaluationContext::getUsage(QString var) {
+    return varUsageCounts.value(var, 0);
+}
+
+void EvaluationContext::clear() {
+    vars.clear();
+    varUsageCounts.clear();
+}
 
 ConstantExp::ConstantExp(int val) : value(val) {}
 int ConstantExp::eval(EvaluationContext &) { return value; }
 ExpressionType ConstantExp::type() { return CONSTANT; }
 QString ConstantExp::toString() { return QString::number(value); }
 void ConstantExp::printTree(QString &html, int level) {
-    html += QString("&nbsp;").repeated(level * 4) + QString::number(value) + "<br>";
+    QString indent = QString("&nbsp;").repeated(level * 4);
+    html += indent + QString::number(value) + "<br>";
 }
 
 IdentifierExp::IdentifierExp(QString n) : name(n) {}
 int IdentifierExp::eval(EvaluationContext &ctx) {
     if (!ctx.isDefined(name)) throw std::runtime_error("Variable not defined: " + name.toStdString());
+    ctx.incrementUsage(name);
     return ctx.getValue(name);
 }
 ExpressionType IdentifierExp::type() { return IDENTIFIER; }
 QString IdentifierExp::toString() { return name; }
 void IdentifierExp::printTree(QString &html, int level) {
-    html += QString("&nbsp;").repeated(level * 4) + name + "<br>";
+    QString indent = QString("&nbsp;").repeated(level * 4);
+    html += indent + name + "<br>";
 }
 
 CompoundExp::CompoundExp(Expression *l, QString o, Expression *r) : op(o), lhs(l), rhs(r) {}
@@ -62,9 +87,9 @@ RemStmt::RemStmt(QString c) : comment(c) {}
 void RemStmt::execute(EvaluationContext &, int &, QString &) {
     executionCount++;
 }
-void RemStmt::printTree(QString &html) {
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;REM <b>(Count: " + QString::number(executionCount) + ")</b><br>";
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + comment + "<br>";
+void RemStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
+    html += prefix + " REM " + QString::number(executionCount) + "<br>";
+    html += INDENT + comment + "<br>";
 }
 
 LetStmt::LetStmt(QString v, Expression *e) : var(v), exp(e) {}
@@ -73,10 +98,10 @@ void LetStmt::execute(EvaluationContext &ctx, int &, QString &) {
     executionCount++;
     ctx.setValue(var, exp->eval(ctx));
 }
-void LetStmt::printTree(QString &html) {
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;LET = <b>(Count: " + QString::number(executionCount) + ")</b><br>";
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + var + "<br>";
-    exp->printTree(html, 2);
+void LetStmt::printTree(QString &html, QString prefix, EvaluationContext &ctx) {
+    html += prefix + " LET = " + QString::number(executionCount) + "<br>";
+    html += INDENT + var + " " + QString::number(ctx.getUsage(var)) + "<br>";
+    exp->printTree(html, 1);
 }
 
 PrintStmt::PrintStmt(Expression *e) : exp(e) {}
@@ -85,9 +110,9 @@ void PrintStmt::execute(EvaluationContext &ctx, int &, QString &output) {
     executionCount++;
     output = QString::number(exp->eval(ctx));
 }
-void PrintStmt::printTree(QString &html) {
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;PRINT <b>(Count: " + QString::number(executionCount) + ")</b><br>";
-    exp->printTree(html, 2);
+void PrintStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
+    html += prefix + " PRINT " + QString::number(executionCount) + "<br>";
+    exp->printTree(html, 1);
 }
 
 EndStmt::EndStmt() {}
@@ -95,8 +120,8 @@ void EndStmt::execute(EvaluationContext &, int &nextLine, QString &) {
     executionCount++;
     nextLine = -1;
 }
-void EndStmt::printTree(QString &html) {
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;END <b>(Count: " + QString::number(executionCount) + ")</b><br>";
+void EndStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
+    html += prefix + " END " + QString::number(executionCount) + "<br>";
 }
 
 GotoStmt::GotoStmt(int target) : targetLine(target) {}
@@ -104,14 +129,21 @@ void GotoStmt::execute(EvaluationContext &, int &nextLine, QString &) {
     executionCount++;
     nextLine = targetLine;
 }
-void GotoStmt::printTree(QString &html) {
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;GOTO <b>(Count: " + QString::number(executionCount) + ")</b><br>";
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + QString::number(targetLine) + "<br>";
+void GotoStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
+    html += prefix + " GOTO " + QString::number(executionCount) + "<br>";
+    html += INDENT + QString::number(targetLine) + "<br>";
 }
 
 IfStmt::IfStmt(Expression *l, QString o, Expression *r, int t)
-    : lhs(l), rhs(r), op(o), targetLine(t) {}
+    : lhs(l), rhs(r), op(o), targetLine(t), trueCount(0), falseCount(0) {}
 IfStmt::~IfStmt() { delete lhs; delete rhs; }
+
+void IfStmt::resetCount() {
+    executionCount = 0;
+    trueCount = 0;
+    falseCount = 0;
+}
+
 void IfStmt::execute(EvaluationContext &ctx, int &nextLine, QString &) {
     executionCount++;
     int l = lhs->eval(ctx);
@@ -120,13 +152,20 @@ void IfStmt::execute(EvaluationContext &ctx, int &nextLine, QString &) {
     if (op == "=") result = (l == r);
     else if (op == ">") result = (l > r);
     else if (op == "<") result = (l < r);
-    if (result) nextLine = targetLine;
+
+    if (result) {
+        trueCount++;
+        nextLine = targetLine;
+    } else {
+        falseCount++;
+    }
 }
-void IfStmt::printTree(QString &html) {
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;IF THEN " + QString::number(targetLine) + " <b>(Count: " + QString::number(executionCount) + ")</b><br>";
-    lhs->printTree(html, 2);
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + op + "<br>";
-    rhs->printTree(html, 2);
+void IfStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
+    html += prefix + " IF THEN " + QString::number(trueCount) + " " + QString::number(falseCount) + "<br>";
+    lhs->printTree(html, 1);
+    html += INDENT + op + "<br>";
+    rhs->printTree(html, 1);
+    html += INDENT + QString::number(targetLine) + "<br>";
 }
 
 InputStmt::InputStmt(QString v) : var(v) {}
@@ -136,21 +175,17 @@ void InputStmt::execute(EvaluationContext &ctx, int &, QString &) {
     int val = QInputDialog::getInt(nullptr, "Input Required",
                                    " ? " + var,
                                    0, -2147483647, 2147483647, 1, &ok);
-    if (ok) {
-        ctx.setValue(var, val);
-    } else {
-        ctx.setValue(var, 0);
-    }
+    if (ok) ctx.setValue(var, val);
+    else ctx.setValue(var, 0);
 }
-void InputStmt::printTree(QString &html) {
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;INPUT <b>(Count: " + QString::number(executionCount) + ")</b><br>";
-    html += "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + var + "<br>";
+void InputStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
+    html += prefix + " INPUT " + QString::number(executionCount) + "<br>";
+    html += INDENT + var + "<br>";
 }
 
 bool MainWindow::isValidIdentifier(QString name) {
     static QStringList keywords = {"REM", "LET", "PRINT", "INPUT", "GOTO", "IF", "END", "THEN", "RUN", "LOAD", "CLEAR", "LIST", "QUIT"};
     if (keywords.contains(name.toUpper())) return false;
-
     QRegularExpression regex("^[a-zA-Z][a-zA-Z0-9]*$");
     QRegularExpressionMatch match = regex.match(name);
     return match.hasMatch();
@@ -199,7 +234,9 @@ Expression* MainWindow::parseFactor(QStringList &tokens) {
     QString token = tokens.takeFirst();
     bool isNum;
     int val = token.toInt(&isNum);
+
     if (isNum) return new ConstantExp(val);
+
     if (token == "(") {
         Expression *exp = parseExpression(tokens);
         if (tokens.isEmpty() || tokens.takeFirst() != ")") throw std::runtime_error("Missing )");
@@ -217,23 +254,31 @@ Statement* MainWindow::parseStatement(QString line) {
     if (tokens.isEmpty()) return nullptr;
     QString cmd = tokens.takeFirst().toUpper();
 
-    if (cmd == "REM") return new RemStmt(line.mid(line.indexOf("REM") + 3).trimmed());
+    if (cmd == "REM") {
+        return new RemStmt(line.mid(line.indexOf("REM") + 3).trimmed());
+    }
     else if (cmd == "LET") {
         if (tokens.size() < 2 || tokens[1] != "=") throw std::runtime_error("Invalid LET syntax");
         QString var = tokens[0];
         if (!isValidIdentifier(var)) throw std::runtime_error("Invalid identifier: " + var.toStdString());
-
         tokens.takeFirst(); tokens.takeFirst();
         return new LetStmt(var, parseExpression(tokens));
-    } else if (cmd == "PRINT") return new PrintStmt(parseExpression(tokens));
-    else if (cmd == "END") return new EndStmt();
+    }
+    else if (cmd == "PRINT") {
+        return new PrintStmt(parseExpression(tokens));
+    }
+    else if (cmd == "END") {
+        return new EndStmt();
+    }
     else if (cmd == "GOTO") {
         if (tokens.isEmpty()) throw std::runtime_error("GOTO missing target");
         return new GotoStmt(tokens[0].toInt());
-    } else if (cmd == "IF") {
+    }
+    else if (cmd == "IF") {
         int thenIndex = -1;
         for(int i=0; i<tokens.size(); ++i) if(tokens[i].toUpper() == "THEN") { thenIndex = i; break; }
         if (thenIndex == -1) throw std::runtime_error("IF missing THEN");
+
         int opIndex = -1;
         QString op;
         for(int i=0; i<thenIndex; ++i) if (QString("=><").contains(tokens[i])) { opIndex = i; op = tokens[i]; break; }
@@ -253,12 +298,17 @@ Statement* MainWindow::parseStatement(QString line) {
     else if (cmd == "LIST") {
         return nullptr;
     }
-
     return nullptr;
 }
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWindow) {
     ui->setupUi(this);
+
+    ui->CodeDisplay->clear();
+    ui->treeDisplay->clear();
+    ui->textBrowser->clear();
+
+    clearProgram();
 }
 
 MainWindow::~MainWindow() {
@@ -302,7 +352,6 @@ void MainWindow::on_cmdLineEdit_editingFinished() {
             QMessageBox::warning(this, "Error", "Line number must be between 1 and 1000000.");
             return;
         }
-
         if (cmd.split(" ").size() == 1) {
             if (programStmts.contains(lineNum)) {
                 delete programStmts[lineNum];
@@ -319,7 +368,7 @@ void MainWindow::on_cmdLineEdit_editingFinished() {
         if (upperCmd == "RUN") runProgram();
         else if (upperCmd == "CLEAR") clearProgram();
         else if (upperCmd == "LOAD") on_btnLoadCode_clicked();
-        else if (upperCmd == "LIST") { }
+        else if (upperCmd == "LIST") { /* Ignore */ }
         else if (upperCmd == "QUIT") QApplication::quit();
         else if (upperCmd == "HELP") ui->textBrowser->append("Commands: RUN, CLEAR, LOAD, or [LineNum] [Code]");
     }
@@ -334,11 +383,12 @@ void MainWindow::updateCodeDisplay() {
 void MainWindow::updateTreeDisplay() {
     ui->treeDisplay->clear();
     QString html = "";
+
     QMapIterator<int, Statement*> i(programStmts);
     while (i.hasNext()) {
         i.next();
-        html += "<b>" + QString::number(i.key()) + " " + programCode[i.key()] + "</b><br>";
-        i.value()->printTree(html);
+        QString prefix = QString::number(i.key());
+        i.value()->printTree(html, prefix, context);
     }
     ui->treeDisplay->setHtml(html);
 }
