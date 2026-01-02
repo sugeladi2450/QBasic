@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QTextStream>
 #include <QRegularExpression>
+#include <cmath>
 
 const QString INDENT = "&nbsp;&nbsp;&nbsp;&nbsp;";
 
@@ -69,6 +70,7 @@ int CompoundExp::eval(EvaluationContext &ctx) {
         if (r == 0) throw std::runtime_error("Division by zero");
         return l / r;
     }
+    if (op == "**") return static_cast<int>(std::pow(l, r));
     if (op == ">") return l > r;
     if (op == "<") return l < r;
     if (op == "=") return l == r;
@@ -200,7 +202,12 @@ QStringList tokenize(QString line) {
             if (!current.isEmpty()) { tokens.append(current); current.clear(); }
         } else if (QString("+-*/()=<>&").contains(c)) {
             if (!current.isEmpty()) { tokens.append(current); current.clear(); }
-            tokens.append(QString(c));
+            if (c == '*' && i + 1 < line.length() && line[i+1] == '*') {
+                tokens.append("**");
+                i++;
+            } else {
+                tokens.append(QString(c));
+            }
         } else {
             current.append(c);
         }
@@ -220,10 +227,20 @@ Expression* MainWindow::parseExpression(QStringList &tokens) {
 }
 
 Expression* MainWindow::parseTerm(QStringList &tokens) {
-    Expression *lhs = parseFactor(tokens);
+    Expression *lhs = parseExponent(tokens);
     while (!tokens.isEmpty() && (tokens.first() == "*" || tokens.first() == "/")) {
         QString op = tokens.takeFirst();
-        Expression *rhs = parseFactor(tokens);
+        Expression *rhs = parseExponent(tokens);
+        lhs = new CompoundExp(lhs, op, rhs);
+    }
+    return lhs;
+}
+
+Expression* MainWindow::parseExponent(QStringList &tokens) {
+    Expression *lhs = parseFactor(tokens);
+    if (!tokens.isEmpty() && tokens.first() == "**") {
+        QString op = tokens.takeFirst();
+        Expression *rhs = parseExponent(tokens);
         lhs = new CompoundExp(lhs, op, rhs);
     }
     return lhs;
@@ -303,11 +320,9 @@ Statement* MainWindow::parseStatement(QString line) {
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWindow) {
     ui->setupUi(this);
-
     ui->CodeDisplay->clear();
     ui->treeDisplay->clear();
     ui->textBrowser->clear();
-
     clearProgram();
 }
 
@@ -368,7 +383,7 @@ void MainWindow::on_cmdLineEdit_editingFinished() {
         if (upperCmd == "RUN") runProgram();
         else if (upperCmd == "CLEAR") clearProgram();
         else if (upperCmd == "LOAD") on_btnLoadCode_clicked();
-        else if (upperCmd == "LIST") { /* Ignore */ }
+        else if (upperCmd == "LIST") { }
         else if (upperCmd == "QUIT") QApplication::quit();
         else if (upperCmd == "HELP") ui->textBrowser->append("Commands: RUN, CLEAR, LOAD, or [LineNum] [Code]");
     }
