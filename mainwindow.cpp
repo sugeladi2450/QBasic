@@ -9,8 +9,9 @@
 #include <QRegularExpression>
 #include <cmath>
 
-const QString INDENT = "&nbsp;&nbsp;&nbsp;&nbsp;";
+const QString INDENT = "&nbsp;&nbsp;&nbsp;&nbsp;";  //缩进
 
+// EvaluationContext: 管理程序运行时的变量状态
 void EvaluationContext::setValue(QString var, int value) {
     vars[var] = value;
 }
@@ -23,6 +24,7 @@ bool EvaluationContext::isDefined(QString var) {
     return vars.contains(var);
 }
 
+// 统计变量使用次数
 void EvaluationContext::incrementUsage(QString var) {
     varUsageCounts[var]++;
 }
@@ -35,6 +37,8 @@ void EvaluationContext::clear() {
     vars.clear();
     varUsageCounts.clear();
 }
+
+//表达式抽象语法树节点
 
 ConstantExp::ConstantExp(int val) : value(val) {}
 int ConstantExp::eval(EvaluationContext &) { return value; }
@@ -58,11 +62,12 @@ void IdentifierExp::printTree(QString &html, int level) {
     html += indent + name + "<br>";
 }
 
+// 处理二元运算
 CompoundExp::CompoundExp(Expression *l, QString o, Expression *r) : op(o), lhs(l), rhs(r) {}
 CompoundExp::~CompoundExp() { delete lhs; delete rhs; }
 int CompoundExp::eval(EvaluationContext &ctx) {
-    int l = lhs->eval(ctx);
-    int r = rhs->eval(ctx);
+    int l = lhs->eval(ctx); // 递归计算左子树
+    int r = rhs->eval(ctx); // 递归计算右子树
     if (op == "+") return l + r;
     if (op == "-") return l - r;
     if (op == "*") return l * r;
@@ -70,12 +75,13 @@ int CompoundExp::eval(EvaluationContext &ctx) {
         if (r == 0) throw std::runtime_error("Division by zero");
         return l / r;
     }
-    if (op == "**") return static_cast<int>(std::pow(l, r));
+    if (op == "**") return static_cast<int>(std::pow(l, r)); // 幂运算
     if (op == ">") return l > r;
     if (op == "<") return l < r;
     if (op == "=") return l == r;
     return 0;
 }
+
 ExpressionType CompoundExp::type() { return COMPOUND; }
 QString CompoundExp::toString() { return op; }
 void CompoundExp::printTree(QString &html, int level) {
@@ -85,9 +91,11 @@ void CompoundExp::printTree(QString &html, int level) {
     if (rhs) rhs->printTree(html, level + 1);
 }
 
+// 语句节点
+
 RemStmt::RemStmt(QString c) : comment(c) {}
 void RemStmt::execute(EvaluationContext &, int &, QString &) {
-    executionCount++;
+    executionCount++; // 仅增加执行计数，不做其他操作
 }
 void RemStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
     html += prefix + " REM " + QString::number(executionCount) + "<br>";
@@ -98,7 +106,7 @@ LetStmt::LetStmt(QString v, Expression *e) : var(v), exp(e) {}
 LetStmt::~LetStmt() { delete exp; }
 void LetStmt::execute(EvaluationContext &ctx, int &, QString &) {
     executionCount++;
-    ctx.setValue(var, exp->eval(ctx));
+    ctx.setValue(var, exp->eval(ctx)); // 计算表达式并赋值给变量
 }
 void LetStmt::printTree(QString &html, QString prefix, EvaluationContext &ctx) {
     html += prefix + " LET = " + QString::number(executionCount) + "<br>";
@@ -110,7 +118,7 @@ PrintStmt::PrintStmt(Expression *e) : exp(e) {}
 PrintStmt::~PrintStmt() { delete exp; }
 void PrintStmt::execute(EvaluationContext &ctx, int &, QString &output) {
     executionCount++;
-    output = QString::number(exp->eval(ctx));
+    output = QString::number(exp->eval(ctx)); // 计算结果并写入output供UI显示
 }
 void PrintStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
     html += prefix + " PRINT " + QString::number(executionCount) + "<br>";
@@ -120,7 +128,7 @@ void PrintStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
 EndStmt::EndStmt() {}
 void EndStmt::execute(EvaluationContext &, int &nextLine, QString &) {
     executionCount++;
-    nextLine = -1;
+    nextLine = -1; // 设置为 -1 表示程序终止
 }
 void EndStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
     html += prefix + " END " + QString::number(executionCount) + "<br>";
@@ -129,7 +137,7 @@ void EndStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
 GotoStmt::GotoStmt(int target) : targetLine(target) {}
 void GotoStmt::execute(EvaluationContext &, int &nextLine, QString &) {
     executionCount++;
-    nextLine = targetLine;
+    nextLine = targetLine; // 改变程序计数器，跳转到指定行
 }
 void GotoStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
     html += prefix + " GOTO " + QString::number(executionCount) + "<br>";
@@ -157,23 +165,25 @@ void IfStmt::execute(EvaluationContext &ctx, int &nextLine, QString &) {
 
     if (result) {
         trueCount++;
-        nextLine = targetLine;
+        nextLine = targetLine; // 条件成立，跳转
     } else {
-        falseCount++;
+        falseCount++; // 条件不成立，继续下一行
     }
 }
 void IfStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
     html += prefix + " IF THEN " + QString::number(trueCount) + " " + QString::number(falseCount) + "<br>";
     lhs->printTree(html, 1);
-    html += INDENT + op + "<br>";
+    html += INDENT + op.toHtmlEscaped() + "<br>";
     rhs->printTree(html, 1);
     html += INDENT + QString::number(targetLine) + "<br>";
 }
+
 
 InputStmt::InputStmt(QString v) : var(v) {}
 void InputStmt::execute(EvaluationContext &ctx, int &, QString &) {
     executionCount++;
     bool ok;
+    // 弹出输入框阻塞等待用户输入
     int val = QInputDialog::getInt(nullptr, "Input Required",
                                    " ? " + var,
                                    0, -2147483647, 2147483647, 1, &ok);
@@ -185,6 +195,7 @@ void InputStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
     html += INDENT + var + "<br>";
 }
 
+// 检查变量名是否合法
 bool MainWindow::isValidIdentifier(QString name) {
     static QStringList keywords = {"REM", "LET", "PRINT", "INPUT", "GOTO", "IF", "END", "THEN", "RUN", "LOAD", "CLEAR", "LIST", "QUIT"};
     if (keywords.contains(name.toUpper())) return false;
@@ -193,6 +204,7 @@ bool MainWindow::isValidIdentifier(QString name) {
     return match.hasMatch();
 }
 
+// 分词器：将字符串行拆分为 Token列表，处理运算符和多字符符号
 QStringList tokenize(QString line) {
     QStringList tokens;
     QString current;
@@ -202,6 +214,7 @@ QStringList tokenize(QString line) {
             if (!current.isEmpty()) { tokens.append(current); current.clear(); }
         } else if (QString("+-*/()=<>&").contains(c)) {
             if (!current.isEmpty()) { tokens.append(current); current.clear(); }
+            // 特殊处理 ** 幂运算符
             if (c == '*' && i + 1 < line.length() && line[i+1] == '*') {
                 tokens.append("**");
                 i++;
@@ -215,6 +228,8 @@ QStringList tokenize(QString line) {
     if (!current.isEmpty()) tokens.append(current);
     return tokens;
 }
+
+// 递归下降解析器
 
 Expression* MainWindow::parseExpression(QStringList &tokens) {
     Expression *lhs = parseTerm(tokens);
@@ -236,11 +251,12 @@ Expression* MainWindow::parseTerm(QStringList &tokens) {
     return lhs;
 }
 
+// 解析幂运算 (右结合性)
 Expression* MainWindow::parseExponent(QStringList &tokens) {
     Expression *lhs = parseFactor(tokens);
     if (!tokens.isEmpty() && tokens.first() == "**") {
         QString op = tokens.takeFirst();
-        Expression *rhs = parseExponent(tokens);
+        Expression *rhs = parseExponent(tokens); // 递归调用自身以支持右结合
         lhs = new CompoundExp(lhs, op, rhs);
     }
     return lhs;
@@ -259,13 +275,14 @@ Expression* MainWindow::parseFactor(QStringList &tokens) {
         if (tokens.isEmpty() || tokens.takeFirst() != ")") throw std::runtime_error("Missing )");
         return exp;
     }
-    if (token == "-") {
+    if (token == "-") { // 处理负号
         Expression *rhs = parseFactor(tokens);
         return new CompoundExp(new ConstantExp(0), "-", rhs);
     }
     return new IdentifierExp(token);
 }
 
+// 语句解析工厂：根据首个 Token 创建对应的语句对象
 Statement* MainWindow::parseStatement(QString line) {
     QStringList tokens = tokenize(line);
     if (tokens.isEmpty()) return nullptr;
@@ -293,11 +310,13 @@ Statement* MainWindow::parseStatement(QString line) {
     }
     else if (cmd == "IF") {
         int thenIndex = -1;
+        // 寻找 THEN 关键字的位置
         for(int i=0; i<tokens.size(); ++i) if(tokens[i].toUpper() == "THEN") { thenIndex = i; break; }
         if (thenIndex == -1) throw std::runtime_error("IF missing THEN");
 
         int opIndex = -1;
         QString op;
+        // 寻找比较操作符
         for(int i=0; i<thenIndex; ++i) if (QString("=><").contains(tokens[i])) { opIndex = i; op = tokens[i]; break; }
         if (opIndex == -1) throw std::runtime_error("IF missing operator");
 
@@ -315,7 +334,8 @@ Statement* MainWindow::parseStatement(QString line) {
     else if (cmd == "LIST") {
         return nullptr;
     }
-    return nullptr;
+
+    throw std::runtime_error("Unknown command: " + cmd.toStdString());
 }
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWindow) {
@@ -331,6 +351,7 @@ MainWindow::~MainWindow() {
     delete ui;
 }
 
+// 清除当前程序内存和 UI
 void MainWindow::clearProgram() {
     programCode.clear();
     for(auto stmt : programStmts) delete stmt;
@@ -341,10 +362,12 @@ void MainWindow::clearProgram() {
     ui->textBrowser->clear();
 }
 
+// 解析并存储单行代码。如果解析失败，会弹出警告。
 void MainWindow::parseAndStoreLine(int lineNum, QString codeBody) {
     try {
         Statement* stmt = parseStatement(codeBody);
         if (stmt) {
+            // 如果行号已存在，先删除旧对象，防止内存泄漏
             if (programStmts.contains(lineNum)) delete programStmts[lineNum];
             programStmts[lineNum] = stmt;
             programCode[lineNum] = codeBody;
@@ -354,6 +377,7 @@ void MainWindow::parseAndStoreLine(int lineNum, QString codeBody) {
     }
 }
 
+// 处理命令行输入 (支持 RUN/LOAD 等命令以及行号编辑)
 void MainWindow::on_cmdLineEdit_editingFinished() {
     QString cmd = ui->cmdLineEdit->text().trimmed();
     if (cmd.isEmpty()) return;
@@ -412,6 +436,7 @@ void MainWindow::runProgram() {
     ui->textBrowser->clear();
     context.clear();
 
+    // 重置所有语句的计数器
     for(auto stmt : programStmts) {
         stmt->resetCount();
     }
@@ -420,25 +445,27 @@ void MainWindow::runProgram() {
 
     int pc = programCode.firstKey();
     int steps = 0;
-    const int MAX_STEPS = 1000000;
+    const int MAX_STEPS = 1000000; // 防止无限循环卡死界面
 
     try {
         while (programStmts.contains(pc)) {
             if (steps++ > MAX_STEPS) throw std::runtime_error("Program terminated: Infinite loop?");
 
             Statement* stmt = programStmts[pc];
-            int nextLine = 0;
+            int nextLine = 0; // 0 表示继续下一行，-1 表示 END
             QString output;
 
             stmt->execute(context, nextLine, output);
 
             if (!output.isEmpty()) ui->textBrowser->append(output);
 
-            if (nextLine == -1) break;
+            if (nextLine == -1) break; // END
             else if (nextLine > 0) {
+                // GOTO 或 IF 跳转
                 if (!programStmts.contains(nextLine)) throw std::runtime_error("GOTO target not found: " + std::to_string(nextLine));
                 pc = nextLine;
             } else {
+                // 顺序执行：在 Map 中查找下一个 Key
                 QMap<int, Statement*>::iterator it = programStmts.find(pc);
                 it++;
                 if (it == programStmts.end()) break;
