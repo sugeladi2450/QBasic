@@ -92,10 +92,9 @@ void CompoundExp::printTree(QString &html, int level) {
 }
 
 // 语句节点
-
 RemStmt::RemStmt(QString c) : comment(c) {}
 void RemStmt::execute(EvaluationContext &, int &, QString &) {
-    executionCount++; // 仅增加执行计数，不做其他操作
+    executionCount++; // 仅增加执行计数
 }
 void RemStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
     html += prefix + " REM " + QString::number(executionCount) + "<br>";
@@ -118,7 +117,7 @@ PrintStmt::PrintStmt(Expression *e) : exp(e) {}
 PrintStmt::~PrintStmt() { delete exp; }
 void PrintStmt::execute(EvaluationContext &ctx, int &, QString &output) {
     executionCount++;
-    output = QString::number(exp->eval(ctx)); // 计算结果并写入output供UI显示
+    output = QString::number(exp->eval(ctx)); // 计算结果并写入output供显示
 }
 void PrintStmt::printTree(QString &html, QString prefix, EvaluationContext &) {
     html += prefix + " PRINT " + QString::number(executionCount) + "<br>";
@@ -183,7 +182,7 @@ InputStmt::InputStmt(QString v) : var(v) {}
 void InputStmt::execute(EvaluationContext &ctx, int &, QString &) {
     executionCount++;
     bool ok;
-    // 弹出输入框阻塞等待用户输入
+    // 弹出输入框等待用户输入
     int val = QInputDialog::getInt(nullptr, "Input Required",
                                    " ? " + var,
                                    0, -2147483647, 2147483647, 1, &ok);
@@ -251,12 +250,12 @@ Expression* MainWindow::parseTerm(QStringList &tokens) {
     return lhs;
 }
 
-// 解析幂运算 (右结合性)
+// 解析幂运算,右结合性
 Expression* MainWindow::parseExponent(QStringList &tokens) {
     Expression *lhs = parseFactor(tokens);
     if (!tokens.isEmpty() && tokens.first() == "**") {
         QString op = tokens.takeFirst();
-        Expression *rhs = parseExponent(tokens); // 递归调用自身以支持右结合
+        Expression *rhs = parseExponent(tokens);
         lhs = new CompoundExp(lhs, op, rhs);
     }
     return lhs;
@@ -282,7 +281,7 @@ Expression* MainWindow::parseFactor(QStringList &tokens) {
     return new IdentifierExp(token);
 }
 
-// 语句解析工厂：根据首个 Token 创建对应的语句对象
+// 根据首个 Token 创建对应的语句对象
 Statement* MainWindow::parseStatement(QString line) {
     QStringList tokens = tokenize(line);
     if (tokens.isEmpty()) return nullptr;
@@ -377,7 +376,7 @@ void MainWindow::parseAndStoreLine(int lineNum, QString codeBody) {
     }
 }
 
-// 处理命令行输入 (支持 RUN/LOAD 等命令以及行号编辑)
+// 处理命令行输入
 void MainWindow::on_cmdLineEdit_editingFinished() {
     QString cmd = ui->cmdLineEdit->text().trimmed();
     if (cmd.isEmpty()) return;
